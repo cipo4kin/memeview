@@ -1,4 +1,5 @@
 import asyncio
+import os
 import random
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta, timezone
@@ -52,9 +53,16 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="MemeView API", lifespan=lifespan)
 
+DEFAULT_CORS_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173,http://localhost,http://127.0.0.1"
+cors_origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", DEFAULT_CORS_ORIGINS).split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=cors_origins,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -159,15 +167,15 @@ async def get_portfolio(db: AsyncSession = Depends(get_db)):
 @app.post("/api/orders/{order_id}/close")
 async def close_order(order_id: int, db: AsyncSession = Depends(get_db)):
     """Закрытие позиции: расчет итогового PnL по актуальной цене рынка, возврат маржи с профитом на баланс"""
-    result_order = await db.execute(select(Order).where(Order.id == order_id))
-    order = result_order.scalar_one_or_none()
-    if not order:
-        raise HTTPException(status_code=404, detail="Сделка не найдена")
-
     result_acc = await db.execute(select(Account).where(Account.id == 1).with_for_update())
     account = result_acc.scalar_one_or_none()
     if not account:
         raise HTTPException(status_code=404, detail="Аккаунт не найден")
+
+    result_order = await db.execute(select(Order).where(Order.id == order_id).with_for_update())
+    order = result_order.scalar_one_or_none()
+    if not order:
+        raise HTTPException(status_code=404, detail="Сделка не найдена")
 
     current_price = MARKET_TICKERS.get(order.ticker, {}).get("price", order.price)
     price_diff = current_price - order.price if order.side == "BUY" else order.price - current_price

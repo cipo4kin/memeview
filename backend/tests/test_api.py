@@ -14,20 +14,21 @@ async def override_get_db():
     async with TestSessionLocal() as session:
         yield session
 
-app.dependency_overrides[get_db] = override_get_db
-
 @pytest.fixture(autouse=True)
 async def setup_link_db():
+    app.dependency_overrides[get_db] = override_get_db
     async with test_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     async with TestSessionLocal() as session:
         session.add(Account(id=1, balance=10000.0))
         await session.commit()
 
-    yield
-
-    async with test_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
+    try:
+        yield
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        async with test_engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
 
 @pytest.mark.asyncio
 async def test_get_tickers():
@@ -84,13 +85,13 @@ async def test_reset_demo():
         assert len(port_res.json()["positions"]) == 0
 
 @pytest.mark.asyncio
-async def test_close_order_and_payout():
+async def test_close_order_and_payout(monkeypatch):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        MARKET_TICKERS["CHEB"]["price"] = 100.0
+        monkeypatch.setitem(MARKET_TICKERS["CHEB"], "price", 100.0)
         res = await client.post("/api/orders", json={"ticker": "CHEB", "side": "BUY", "amount": 1000.0, "leverage": 2})
         order_id = res.json()["id"]
 
-        MARKET_TICKERS["CHEB"]["price"] = 110.0
+        monkeypatch.setitem(MARKET_TICKERS["CHEB"], "price", 110.0)
 
         close_res = await client.post(f"/api/orders/{order_id}/close")
         assert close_res.status_code == 200
